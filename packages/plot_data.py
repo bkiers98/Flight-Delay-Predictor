@@ -163,8 +163,8 @@ def yearly_airline_delays(summary, mode='light', top_n=5):
 def month_delay_heatmap(mode='light'):
     colorscale = theme.sequential(mode)
 
-    months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-              'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    months = [['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+              'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']]
     df = df_delays.copy()
     df['weather_ratio'] = df['weather_ct'] / df['del15']
     fig = go.Figure(go.Histogram2d(
@@ -173,7 +173,8 @@ def month_delay_heatmap(mode='light'):
         z=df['weather_ratio'],
         histfunc='avg',
         colorscale=colorscale
-    ), layout=go.Layout(
+        ),
+        layout=go.Layout(
         hovermode='x unified',
         xaxis=dict(
             title_text='Month',

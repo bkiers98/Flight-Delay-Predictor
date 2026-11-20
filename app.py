@@ -208,15 +208,18 @@ with tab3:
             weather_label = f'Weather for {labels[airport]}'
             temperature = f'{current_weather['temperature']}°F'
             weather_code = f'{current_weather['weather_code']}'
+            weather_icon = f'{current_weather['weather_icon']}'
         else:
             weather_label = f'No weather data available for {labels[airport]}'
             temperature, weather_code = '--'
+            weather_icon = ''
 
         st.markdown(
             f'<div class="kpi"><div class="kpi-label">{weather_label}</div>'
             f'<div class="kpi-value">{temperature}</div>'
             f'<div class="kpi-sub">{weather_code}</div>',
             unsafe_allow_html=True)
+        st.image(weather_icon)
         st.page_link('https://open-meteo.com/',
                     label='Weather Data by Open-Meteo.com')
         
