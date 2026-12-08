@@ -8,9 +8,10 @@ layout only. Run with:  streamlit run app.py
 import pandas as pd
 import streamlit as st
 from packages.airport_map import airport_delay_map
+from packages.predict import predict_delay_rate
 
 from carriers import MONTHS
-from packages import theme
+from packages import live_panel, theme
 from packages.plot_data import (plot_delay_causes, plot_delay_rates,
                                 yearly_airline_delays, month_delay_heatmap)
 from packages.rank import (METRICS, MIN_FLIGHTS, airport_choices, cause_shares,
@@ -31,6 +32,19 @@ st.markdown(theme.css(MODE), unsafe_allow_html=True)
 @st.cache_data
 def load():
     return pd.read_parquet(DATA)
+
+@st.cache_data
+def load_airport_coordinates():
+    return pd.read_csv(
+        'https://docs.google.com/spreadsheets/d/e/2PACX-1vT5aJeOI9UMWprBqFsggcL-SCdwcm11Zb9z9HdBYvjatMdY6Y_pMgE91uwqrSEEclX7cGHgBae1iuX8/pub?gid=585761396&single=true&output=csv',
+        engine="python"
+    )
+
+@st.cache_data(ttl=600)
+def load_current_weather(airport='IND', mode='light'):
+    current = get_weather(airport, mode)
+
+    return current
 
 
 def kpi(label, value, sub='', tag=None, tone='good'):
@@ -53,6 +67,7 @@ def reading(col, value):
 
 
 df = load()
+airport_locations = load_airport_coordinates()
 
 st.markdown('# Flight Delay Predictor')
 st.markdown(
@@ -151,7 +166,15 @@ with k4:
     kpi('Arrivals compared', f'{sub.flights.sum():,.0f}',
         f'{len(summary)} carriers over the floor of {floor:,}')
 
-tab1, tab2, tab3, tab4 = st.tabs(['Detail Charts', 'Table', 'Background Charts', 'Documentation'])
+live, tab1, tab2, tab3, tab4 = st.tabs(
+    ['Live Map', 'Detail Charts', 'Table', 'Background Charts',
+     'Documentation'])
+
+# ---- live traffic ---------------------------------------------------------
+with live:
+    # The whole panel is packages/live_panel.py: it is the only view in the app
+    # that reads a live feed, and it keeps its own refresh and cache.
+    live_panel.render(MODE)
 
 # ---- charts ---------------------------------------------------------------
 with tab1:
@@ -212,9 +235,40 @@ with tab2:
 with tab3:
 #Visualizations or other information relating to the DataFrame as a whole exist here
 
-    left, right = st.columns(2)
+    left, right = st.columns([2, 3])
 
     with left:
+        airport_weather = airport_locations.loc[
+            airport_locations['local_code'] == airport
+            ].reset_index()
+        
+        try:
+            current_weather = load_current_weather(airport_weather, MODE)
+        except KeyError:
+            current_weather = False
+        if current_weather:
+            weather_label = f'Weather for {labels[airport]}'
+            temperature = f'{current_weather['temperature']}°F'
+            weather_code = f'{current_weather['weather_code']}'
+            weather_icon = f'{current_weather['weather_icon']}'
+        else:
+            weather_label = f'No weather data available for {labels[airport]}'
+            temperature, weather_code = '--'
+            weather_icon = ''
+
+        st.markdown(
+            f'<div class="kpi">'
+            f'<div class="kpi-label">{weather_label}</div>'
+            f'<div class="kpi-value">{temperature}</div>'
+            f'<div class="kpi-sub">{weather_code}</div>'
+            f'<div class="kpi-icon">{weather_icon}</div>'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+        st.page_link('https://open-meteo.com/',
+                    label='Weather Data by Open-Meteo.com')
+        
+
         st.markdown(
             '<div class="section">Weather-related delays by month and year</div>',
             unsafe_allow_html=True
@@ -234,15 +288,6 @@ with tab3:
             "Larger circles represent more flights, while colors indicate delay rates."
         )
 
-        @st.cache_data
-        def load_airport_coordinates():
-            return pd.read_csv(
-                "airport_coordinates.csv",
-                engine="python"
-            )
-
-        airport_locations = load_airport_coordinates()
-
         fig_map = airport_delay_map(df, airport_locations)
 
         st.plotly_chart(
@@ -253,19 +298,6 @@ with tab3:
 
         st.markdown('<div class="section">Weather for this airport</div>',
                             unsafe_allow_html=True)
-        airport_weather = airport_locations.loc[
-            airport_locations['local_code'] == airport
-        ].reset_index()
-        try:
-            current_weather = get_weather(airport_weather)
-            st.markdown(f'It is {current_weather['temperature']}°F \
-            at the {airport} — {labels[airport]}')
-        except KeyError:
-            st.markdown(f'No weather information available for \
-                        {airport} — {labels[airport]}')
-            
-        st.page_link('https://open-meteo.com/',
-                         label='Weather Data by Open-Meteo.com')
 
 with tab4:
     st.markdown("""
@@ -292,3 +324,75 @@ with tab4:
     Rankings reflect historical airline performance and should not
     be considered a guarantee of future flight reliability.
     """)
+# ---- Flight Delay Prediction Faezeh --------------------------------------------
+
+st.subheader("Flight Delay Prediction")
+
+st.caption(
+    "Estimate the percentage of flights arriving at least "
+    "15 minutes late, based on historical flight patterns."
+)
+
+# Use airport and airline codes from the dataset
+airport_options = sorted(df["airport"].dropna().unique())
+
+prediction_airport = st.selectbox(
+    "Select airport",
+    airport_options,
+    key="prediction_airport"
+)
+
+available_airlines = (
+    df.loc[df["airport"] == prediction_airport,
+           ["carrier", "carrier_label"]]
+    .drop_duplicates()
+    .sort_values("carrier_label")
+)
+
+airline_labels = dict(zip(
+    available_airlines["carrier"],
+    available_airlines["carrier_label"]
+))
+
+prediction_airline = st.selectbox(
+    "Select airline",
+    list(airline_labels),
+    format_func=lambda code: airline_labels[code],
+    key="prediction_airline"
+)
+
+prediction_month = st.selectbox(
+    "Select month",
+    list(range(1, 13)),
+    format_func=lambda m: MONTHS[m - 1],
+    key="prediction_month"
+)
+
+prediction_year = st.number_input(
+    "Prediction year",
+    min_value=2021,
+    max_value=2027,
+    value=2026,
+    step=1
+)
+
+if st.button("Predict delay rate"):
+
+    predicted_rate = predict_delay_rate(
+        airport=prediction_airport,
+        carrier=prediction_airline,
+        month=prediction_month,
+        year=int(prediction_year)
+    )
+
+    st.metric(
+        "Estimated delay rate",
+        f"{predicted_rate:.1%}"
+    )
+
+    st.info(
+        "This is an experimental estimate of the share of flights "
+        "expected to arrive at least 15 minutes late for the selected "
+        "airport, airline, and month. It is not a prediction for an "
+        "individual flight."
+    )
